@@ -73,10 +73,21 @@ Keep real credentials in local environment files or deployment settings. Do not 
 
 ## Deployment
 
-The frontend and backend can be deployed as separate services. Build the frontend with `npm run build` from `frontend` and serve its `dist` directory. Run the backend from `backend` with:
+### Single-service (Docker / Render Blueprint)
+
+This repository includes a multi-stage `Dockerfile` and `render.yaml` Blueprint that build the React frontend and serve it directly from FastAPI on a single service:
+
+- **Render Blueprint:** Deploy directly from the repository root using `render.yaml`, or create a **Docker** Web Service with `OPENROUTER_API_KEY` (optional; demo mode runs when unset) and health check path `/health`.
+- **Docker locally:**
 
 ```bash
-uvicorn main:app --host 0.0.0.0 --port $PORT
+docker build -t agentic-ai .
+docker run -p 8000:8000 -e OPENROUTER_API_KEY=your_key agentic-ai
 ```
 
-Configure `VITE_API_URL` to the deployed backend URL and `ALLOWED_ORIGINS` to the deployed frontend origin. Add `OPENROUTER_API_KEY` to the backend environment only if live model responses are needed. The backend exposes `GET /health` for health checks.
+### Separate frontend & backend services
+
+The frontend and backend can also be deployed as separate services:
+
+- **Backend (Python):** Build with `pip install -r requirements.txt` (from root or `backend/`) and run `uvicorn main:app --host 0.0.0.0 --port $PORT`. Configure `ALLOWED_ORIGINS` to the deployed frontend origin and `OPENROUTER_API_KEY` if live model responses are needed.
+- **Frontend (Static Site):** From `frontend`, build with `npm ci && npm run build` and publish `dist`. Configure `VITE_API_URL` to the deployed backend URL (without a trailing slash).

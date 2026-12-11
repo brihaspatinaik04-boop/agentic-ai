@@ -8,17 +8,30 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-load_dotenv(Path(__file__).with_name(".env"))
+BASE_DIR = Path(__file__).resolve().parent
+REPO_ROOT = BASE_DIR.parent
+FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
+
+load_dotenv(BASE_DIR / ".env")
+load_dotenv(REPO_ROOT / ".env")
 
 app = FastAPI(title="AI Research Assistant")
 
-origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
+origins = [
+    o.strip().rstrip("/")
+    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
+    if o.strip()
+]
+render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+if render_url and render_url not in origins:
+    origins.append(render_url)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[o.strip() for o in origins if o.strip()],
+    allow_origins=origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -40,7 +53,7 @@ async def ask_llm(role: str, prompt: str) -> str:
                 "https://openrouter.ai/api/v1/chat/completions",
                 headers={
                     "Authorization": f"Bearer {openrouter_key}",
-                    "HTTP-Referer": "http://localhost:5173",
+                    "HTTP-Referer": os.getenv("RENDER_EXTERNAL_URL") or "http://localhost:5173",
                     "X-Title": "AI Research Assistant",
                 },
                 json={
@@ -135,4 +148,28 @@ async def stream_research(job_id: str):
         finally:
             jobs.pop(job_id, None)
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/{full_path:path}")
+async def serve_frontend(full_path: str):
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(status_code=404, detail="Not found")
+
+    if FRONTEND_DIST.is_dir():
+        dist_root = FRONTEND_DIST.resolve()
+        if full_path:
+            candidate = (dist_root / full_path).resolve()
+            if candidate.is_relative_to(dist_root) and candidate.is_file():
+                return FileResponse(candidate)
+        index_file = dist_root / "index.html"
+        if index_file.is_file():
+            return FileResponse(index_file)
+
+    if not full_path:
+        return {"status": "ok", "service": "AI Research Assistant API", "health": "/health"}
+    raise HTTPException(status_code=404, detail="Not found")
